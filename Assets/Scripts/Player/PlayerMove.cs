@@ -14,15 +14,26 @@ public class PlayerMove : MonoBehaviour
     public float jumpForce = 7f;
     public float gravity = -20f;
 
+    [Header("奔跑")]
+    [Tooltip("按住 Shift 移动时的速度倍率")]
+    public float runMultiplier = 1.5f;
+
     [Header("动画")]
     [Tooltip("留空会自动在 Player 及其子物体中查找 Animator")]
     public Animator animator;
     [Tooltip("Animator Controller 里的走路 Bool 参数名")]
     public string walkParameter = "isWalk";
+    [Tooltip("Animator Controller 里的奔跑 Bool 参数名")]
+    public string runParameter = "isRun";
+    [Tooltip("Animator Controller 里的跳跃 Bool 参数名")]
+    public string jumpParameter = "isJump";
 
     CharacterController cc;
     float verticalVelocity;
+    bool isJumping;
     int walkParamHash;
+    int runParamHash;
+    int jumpParamHash;
 
     void Awake()
     {
@@ -32,6 +43,8 @@ public class PlayerMove : MonoBehaviour
 
         SetupAnimator();
         walkParamHash = Animator.StringToHash(walkParameter);
+        runParamHash = Animator.StringToHash(runParameter);
+        jumpParamHash = Animator.StringToHash(jumpParameter);
     }
 
     void Update()
@@ -49,29 +62,49 @@ public class PlayerMove : MonoBehaviour
 
         bool isMoving = moveDir.sqrMagnitude > 0.01f;
 
-        // 3. 地面检测：落地后压住竖直速度，避免在斜坡上飘起来
+        // 3. 按住 Shift 奔跑，否则为走路
+        bool isRunning = isMoving &&
+                         (Input.GetKey(KeyCode.LeftShift) || Input.GetKey(KeyCode.RightShift));
+        bool isWalking = isMoving && !isRunning;
+        float moveSpeed = isRunning ? speed * runMultiplier : speed;
+
+        // 4. 地面检测：落地后压住竖直速度，避免在斜坡上飘起来
         bool grounded = cc.isGrounded;
         if (grounded && verticalVelocity < 0f)
             verticalVelocity = -2f;
 
-        // 4. 空格跳跃（只在站在地面上且按下的那一帧触发）
+        // 5. 空格跳跃（只在站在地面上且按下的那一帧触发）
+        bool jumpedThisFrame = false;
         if (grounded && Input.GetKeyDown(KeyCode.Space))
+        {
             verticalVelocity = jumpForce;
+            jumpedThisFrame = true;
+        }
 
-        // 5. 重力
+        // 6. 重力
         verticalVelocity += gravity * Time.deltaTime;
 
-        // 6. 合并水平与竖直位移，一次 Move 完成
-        Vector3 velocity = moveDir * speed + Vector3.up * verticalVelocity;
+        // 7. 合并水平与竖直位移，一次 Move 完成
+        Vector3 velocity = moveDir * moveSpeed + Vector3.up * verticalVelocity;
         cc.Move(velocity * Time.deltaTime);
 
-        // 7. 角色朝向移动方向
+        // 8. 角色朝向移动方向
         if (isMoving)
             transform.rotation = Quaternion.LookRotation(moveDir, Vector3.up);
 
-        // 8. 驱动动画：走路时 isWalk = true，停下时 isWalk = false
+        // 9. 跳跃动画状态：起跳或在空中 → 播放 Jump；落地 → 结束
+        if (jumpedThisFrame || !grounded)
+            isJumping = true;
+        if (grounded && !jumpedThisFrame && verticalVelocity <= 0f)
+            isJumping = false;
+
+        // 10. 驱动动画参数：Idle / Walk / Run / Jump
         if (animator != null)
-            animator.SetBool(walkParamHash, isMoving);
+        {
+            animator.SetBool(walkParamHash, isWalking);
+            animator.SetBool(runParamHash, isRunning);
+            animator.SetBool(jumpParamHash, isJumping);
+        }
     }
 
     /// <summary>
