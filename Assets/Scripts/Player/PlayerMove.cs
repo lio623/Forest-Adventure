@@ -31,9 +31,14 @@ public class PlayerMove : MonoBehaviour
     CharacterController cc;
     float verticalVelocity;
     bool isJumping;
+    Vector3 lastGroundedPosition;
+    DamageObstacle pendingObstacle;
+    bool respawnInputLock;
     int walkParamHash;
     int runParamHash;
     int jumpParamHash;
+
+    public Vector3 LastGroundedPosition { get { return lastGroundedPosition; } }
 
     void Awake()
     {
@@ -41,6 +46,7 @@ public class PlayerMove : MonoBehaviour
         if (cc == null)
             enabled = false;
 
+        lastGroundedPosition = transform.position;
         SetupAnimator();
         walkParamHash = Animator.StringToHash(walkParameter);
         runParamHash = Animator.StringToHash(runParameter);
@@ -51,9 +57,27 @@ public class PlayerMove : MonoBehaviour
     {
         if (cc == null) return;
 
+        // 记录上一帧仍站在地面上的位置，供陷阱本地重生使用
+        if (cc.isGrounded)
+            lastGroundedPosition = transform.position;
+
         // 1. 读取移动输入（WASD / 方向键）
         float h = Input.GetAxisRaw("Horizontal");
         float v = Input.GetAxisRaw("Vertical");
+
+        // 重生后必须松开移动键，避免按住方向键时连续踩回同一个陷阱
+        if (respawnInputLock)
+        {
+            if (Mathf.Abs(h) < 0.01f && Mathf.Abs(v) < 0.01f)
+            {
+                respawnInputLock = false;
+            }
+            else
+            {
+                h = 0f;
+                v = 0f;
+            }
+        }
 
         // 2. 计算水平移动方向（斜向移动不会更快）
         Vector3 moveDir = new Vector3(h, 0f, v);
@@ -75,7 +99,7 @@ public class PlayerMove : MonoBehaviour
 
         // 5. 空格跳跃（只在站在地面上且按下的那一帧触发）
         bool jumpedThisFrame = false;
-        if (grounded && Input.GetKeyDown(KeyCode.Space))
+        if (grounded && !respawnInputLock && Input.GetKeyDown(KeyCode.Space))
         {
             verticalVelocity = jumpForce;
             jumpedThisFrame = true;
@@ -104,6 +128,81 @@ public class PlayerMove : MonoBehaviour
             animator.SetBool(walkParamHash, isWalking);
             animator.SetBool(runParamHash, isRunning);
             animator.SetBool(jumpParamHash, isJumping);
+        }
+
+        // 11. 撞到普通障碍物：扣血并按设置返回检查点或本地安全位置
+        if (pendingObstacle != null)
+        {
+            DamageObstacle obstacle = pendingObstacle;
+            pendingObstacle = null;
+            int damage = obstacle.damage;
+
+            if (GameManager.Instance != null)
+            {
+                if (obstacle.returnToCheckpoint)
+                    GameManager.Instance.HurtAndRespawn(damage);
+                else
+                    GameManager.Instance.HurtAndRespawnAt(lastGroundedPosition, damage);
+            }
+        }
+    }
+
+    void OnControllerColliderHit(ControllerColliderHit hit)
+    {
+        // 触发器只交给 HazardZone 等触发脚本处理，避免同一物体挂两个脚本时重复扣血
+        if (hit.collider.isTrigger)
+            return;
+
+        // 站在障碍物顶部不算碰撞，只有侧面撞上才扣血
+        if (hit.normal.y > 0.5f)
+            return;
+
+        // 同一物体已经挂了 HazardZone 时，不再按障碍物重复扣血
+        if (hit.collider.GetComponentInParent<HazardZone>() != null)
+            return;
+
+        DamageObstacle obstacle = hit.collider.GetComponentInParent<DamageObstacle>();
+        if (obstacle != null && obstacle.isActiveAndEnabled)
+        {
+            if (pendingObstacle == null || obstacle.damage > pendingObstacle.damage)
+                pendingObstacle = obstacle;
+        }
+    }
+
+    /// <summary>
+    /// 本地重生后锁住移动，直到玩家松开 WASD/方向键，避免按住方向键时立刻再次踩中陷阱。
+    /// </summary>
+    public void LockInputUntilReleased()
+    {
+        respawnInputLock = true;
+    }
+
+    /// <summary>
+    /// 瞬移到检查点或起点，同时清空竖直速度，避免重生后继续往下掉。
+    /// </summary>
+    public void TeleportTo(Vector3 position)
+    {
+        verticalVelocity = 0f;
+        isJumping = false;
+        pendingObstacle = null;
+        lastGroundedPosition = position;
+
+        if (cc == null)
+        {
+            transform.position = position;
+            return;
+        }
+
+        bool wasEnabled = cc.enabled;
+        cc.enabled = false;
+        transform.position = position;
+        cc.enabled = wasEnabled;
+
+        if (animator != null)
+        {
+            animator.SetBool(walkParamHash, false);
+            animator.SetBool(runParamHash, false);
+            animator.SetBool(jumpParamHash, false);
         }
     }
 
