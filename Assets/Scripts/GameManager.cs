@@ -12,6 +12,8 @@ public class GameManager : MonoBehaviour
 {
     public static GameManager Instance;
 
+    const float DamageGraceSeconds = 0.4f;
+
     [Header("玩家")]
     public Transform player;
     public int maxHealth = 3;
@@ -50,6 +52,7 @@ public class GameManager : MonoBehaviour
     Vector3 checkpoint;
     float startTime;
     int lastDamageFrame = -1;
+    float damageGraceUntil;
     bool gameWon;
     bool gameLost;
     bool hasCustomUI;
@@ -71,6 +74,9 @@ public class GameManager : MonoBehaviour
             return;
         }
         Instance = this;
+        Time.timeScale = 1f;
+        lastDamageFrame = -1;
+        damageGraceUntil = 0f;
 
         if (player == null)
         {
@@ -108,6 +114,15 @@ public class GameManager : MonoBehaviour
 
         ApplyChineseFontIfNeeded();
         RefreshUI();
+
+        Debug.Log("[GameManager] 初始化完成，生命 " + health + "/" + maxHealth +
+                  "（第 " + Time.frameCount + " 帧）");
+    }
+
+    void OnDestroy()
+    {
+        if (Instance == this)
+            Instance = null;
     }
 
     void Update()
@@ -185,10 +200,19 @@ public class GameManager : MonoBehaviour
         if (GameEnded)
             return;
 
+        // 本地陷阱受伤后的短暂保护，防止一次接触被同一陷阱或重叠触发区连续扣血
+        if (lockInputOnRespawn && Time.time < damageGraceUntil)
+        {
+            Debug.Log("[GameManager] 受伤保护期间忽略伤害（第 " + Time.frameCount + " 帧）");
+            return;
+        }
+
         // 同一帧内多个触发器同时命中时只扣一次血
         if (lastDamageFrame == Time.frameCount)
             return;
         lastDamageFrame = Time.frameCount;
+        if (lockInputOnRespawn)
+            damageGraceUntil = Time.time + DamageGraceSeconds;
 
         health -= Mathf.Max(0, damage);
         RefreshUI();
@@ -198,6 +222,7 @@ public class GameManager : MonoBehaviour
         {
             health = 0;
             RefreshUI();
+            Debug.Log("[GameManager] 生命耗尽，挑战失败（第 " + Time.frameCount + " 帧）");
             Lose();
             return;
         }
@@ -228,7 +253,7 @@ public class GameManager : MonoBehaviour
         {
             playerMove.TeleportTo(respawnPosition);
             if (lockInputOnRespawn)
-                playerMove.LockInputUntilReleased();
+                playerMove.LockInputUntilReleased(DamageGraceSeconds);
             return;
         }
 
@@ -366,6 +391,7 @@ public class GameManager : MonoBehaviour
         Scene current = SceneManager.GetActiveScene();
         if (current.buildIndex >= 0)
         {
+            Instance = null;
             SceneManager.LoadScene(current.buildIndex);
             return;
         }
@@ -384,6 +410,7 @@ public class GameManager : MonoBehaviour
         if (!string.IsNullOrEmpty(mainMenuSceneName) &&
             Application.CanStreamedLevelBeLoaded(mainMenuSceneName))
         {
+            Instance = null;
             SceneManager.LoadScene(mainMenuSceneName);
             return;
         }

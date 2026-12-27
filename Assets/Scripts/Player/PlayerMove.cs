@@ -34,6 +34,7 @@ public class PlayerMove : MonoBehaviour
     Vector3 lastGroundedPosition;
     DamageObstacle pendingObstacle;
     bool respawnInputLock;
+    float inputLockMinimumTimer;
     int walkParamHash;
     int runParamHash;
     int jumpParamHash;
@@ -68,7 +69,11 @@ public class PlayerMove : MonoBehaviour
         // 重生后必须松开移动键，避免按住方向键时连续踩回同一个陷阱
         if (respawnInputLock)
         {
-            if (Mathf.Abs(h) < 0.01f && Mathf.Abs(v) < 0.01f)
+            if (inputLockMinimumTimer > 0f)
+                inputLockMinimumTimer = Mathf.Max(0f, inputLockMinimumTimer - Time.deltaTime);
+
+            bool released = Mathf.Abs(h) < 0.01f && Mathf.Abs(v) < 0.01f;
+            if (inputLockMinimumTimer <= 0f && released)
             {
                 respawnInputLock = false;
             }
@@ -172,9 +177,10 @@ public class PlayerMove : MonoBehaviour
     /// <summary>
     /// 本地重生后锁住移动，直到玩家松开 WASD/方向键，避免按住方向键时立刻再次踩中陷阱。
     /// </summary>
-    public void LockInputUntilReleased()
+    public void LockInputUntilReleased(float minimumSeconds = 0f)
     {
         respawnInputLock = true;
+        inputLockMinimumTimer = Mathf.Max(inputLockMinimumTimer, minimumSeconds);
     }
 
     /// <summary>

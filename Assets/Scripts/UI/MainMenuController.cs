@@ -12,6 +12,8 @@ public class MainMenuController : MonoBehaviour
     public Button startButton;
     public Button quitButton;
 
+    bool starting;
+
     void Awake()
     {
         Time.timeScale = 1f;
@@ -24,8 +26,19 @@ public class MainMenuController : MonoBehaviour
         UIFontHelper.ApplyChineseFontToAllTexts();
     }
 
+    void Update()
+    {
+        // 鼠标点击和键盘 Enter 都可以开始游戏
+        if (Input.GetKeyDown(KeyCode.Return) || Input.GetKeyDown(KeyCode.KeypadEnter))
+            StartGame();
+    }
+
     public void StartGame()
     {
+        if (starting)
+            return;
+        starting = true;
+        Time.timeScale = 1f;
         SceneManager.LoadScene(gameSceneName);
     }
 
