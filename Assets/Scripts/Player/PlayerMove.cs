@@ -84,10 +84,8 @@ public class PlayerMove : MonoBehaviour
             }
         }
 
-        // 2. 计算水平移动方向（斜向移动不会更快）
-        Vector3 moveDir = new Vector3(h, 0f, v);
-        if (moveDir.sqrMagnitude > 1f)
-            moveDir.Normalize();
+        // 2. 计算水平移动方向（相对于当前镜头；斜向移动不会更快）
+        Vector3 moveDir = GetCameraRelativeMove(h, v);
 
         bool isMoving = moveDir.sqrMagnitude > 0.01f;
 
@@ -150,6 +148,44 @@ public class PlayerMove : MonoBehaviour
                     GameManager.Instance.HurtAndRespawnAt(lastGroundedPosition, damage);
             }
         }
+    }
+
+    /// <summary>
+    /// 把输入换算成相对于当前镜头的移动方向：
+    /// W 朝镜头正前方，A/D 朝镜头左右。
+    /// 镜头朝北时与原来的世界坐标输入完全一致。
+    /// </summary>
+    Vector3 GetCameraRelativeMove(float h, float v)
+    {
+        Camera cam = Camera.main;
+        Vector3 moveDir;
+
+        if (cam == null)
+        {
+            moveDir = new Vector3(h, 0f, v);
+        }
+        else
+        {
+            Vector3 forward = cam.transform.forward;
+            forward.y = 0f;
+
+            if (forward.sqrMagnitude < 0.0001f)
+            {
+                moveDir = new Vector3(h, 0f, v);
+            }
+            else
+            {
+                forward.Normalize();
+                Vector3 right = cam.transform.right;
+                right.y = 0f;
+                right.Normalize();
+                moveDir = right * h + forward * v;
+            }
+        }
+
+        if (moveDir.sqrMagnitude > 1f)
+            moveDir.Normalize();
+        return moveDir;
     }
 
     void OnControllerColliderHit(ControllerColliderHit hit)
