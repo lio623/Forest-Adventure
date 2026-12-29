@@ -1155,6 +1155,7 @@ public static class RouteABuilder
 
         TreasureChest script = chestRoot.gameObject.AddComponent<TreasureChest>();
         script.lid = lidPivot;
+        script.ending = TreasureEnding.Valley;
     }
 
     // ---------------------------------------------------------------------

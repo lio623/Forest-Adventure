@@ -12,7 +12,22 @@ public class UndergroundCameraZone : MonoBehaviour
     public CameraFollow cameraFollow;
 
     [Tooltip("地下视角相对玩家的摄像机偏移")]
-    public Vector3 undergroundOffset = new Vector3(0f, 2.5f, -4.5f);
+    public Vector3 undergroundOffset = new Vector3(0f, 1.9f, -2.8f);
+
+    [Tooltip("地下相机看向玩家时，在玩家位置基础上额外抬高的高度")]
+    public Vector3 undergroundLookAtOffset = new Vector3(0f, 1f, 0f);
+
+    [Tooltip("地下相机的跟随速度。比地面更跟手一点，减少转弯时视角摆动")]
+    public float undergroundSmoothSpeed = 7f;
+
+    [Tooltip("把地下相机限制在房间内，避免镜头穿出墙或天花板")]
+    public bool clampCameraInsideRoom = true;
+
+    [Tooltip("地下相机的位置下限（世界坐标）")]
+    public Vector3 cameraClampMin = new Vector3(17.2f, -2.8f, 9.1f);
+
+    [Tooltip("地下相机的位置上限（世界坐标）")]
+    public Vector3 cameraClampMax = new Vector3(31.6f, -0.85f, 18.5f);
 
     Vector3 surfaceOffset;
     bool hasSurfaceOffset;
@@ -77,6 +92,13 @@ public class UndergroundCameraZone : MonoBehaviour
         }
 
         cameraFollow.offset = undergroundOffset;
+        cameraFollow.useOverride = true;
+        cameraFollow.overrideOffset = undergroundOffset;
+        cameraFollow.overrideLookAtOffset = undergroundLookAtOffset;
+        cameraFollow.overrideSmoothSpeed = undergroundSmoothSpeed;
+        cameraFollow.clampOverridePosition = clampCameraInsideRoom;
+        cameraFollow.overrideClampMin = cameraClampMin;
+        cameraFollow.overrideClampMax = cameraClampMax;
         isUndergroundView = true;
     }
 
@@ -91,6 +113,8 @@ public class UndergroundCameraZone : MonoBehaviour
         if (hasSurfaceOffset)
             cameraFollow.offset = surfaceOffset;
 
+        cameraFollow.useOverride = false;
+        cameraFollow.clampOverridePosition = false;
         isUndergroundView = false;
     }
 

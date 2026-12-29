@@ -57,6 +57,7 @@ public class PlayerMove : MonoBehaviour
     void Update()
     {
         if (cc == null) return;
+        if (GameManager.Instance != null && GameManager.Instance.IsPaused) return;
 
         // 记录上一帧仍站在地面上的位置，供陷阱本地重生使用
         if (cc.isGrounded)

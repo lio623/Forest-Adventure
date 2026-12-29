@@ -5,7 +5,7 @@ using UnityEngine.SceneManagement;
 using UnityEngine.UI;
 
 /// <summary>
-/// 游戏总管理器：金币、魔法水晶、生命、检查点、计时、宝箱与胜利界面。
+/// 游戏总管理器：金币、魔法水晶、生命、检查点、计时、宝箱、暂停菜单与通关界面。
 /// 如果 Inspector 里没有给 UI 字段赋值，会自动在运行时生成一套简单 UI。
 /// </summary>
 public class GameManager : MonoBehaviour
@@ -37,6 +37,19 @@ public class GameManager : MonoBehaviour
     public Button restartButton;
     public Button mainMenuButton;
 
+    [Header("暂停菜单（不赋值时自动生成运行时 UI）")]
+    public GameObject pausePanel;
+    public Button pauseContinueButton;
+    public Button pauseRestartButton;
+    public Button pauseMainMenuButton;
+
+    [Header("通关 / 失败界面（自动生成时使用）")]
+    public Text resultKickerText;
+    public Image resultTrophyImage;
+    public Text resultTreasureText;
+    public Text resultEndingText;
+    public Text resultFooterText;
+
     [Header("场景切换")]
     public string mainMenuSceneName = "MainMenu";
 
@@ -58,12 +71,18 @@ public class GameManager : MonoBehaviour
     bool hasCustomUI;
     Coroutine messageRoutine;
     Font runtimeFont;
+    Sprite runtimeRoundedSprite;
+    bool isPaused;
+    bool runtimeResultLayout;
+    TreasureEnding wonEnding = TreasureEnding.Valley;
 
     public int Health { get { return health; } }
     public int MaxHealth { get { return maxHealth; } }
     public bool GameWon { get { return gameWon; } }
     public bool GameLost { get { return gameLost; } }
     public bool GameEnded { get { return gameWon || gameLost; } }
+    public bool IsPaused { get { return isPaused; } }
+    public TreasureEnding WonEnding { get { return wonEnding; } }
     public int Score { get { return coins * Mathf.Max(0, scorePerCoin); } }
 
     void Awake()
@@ -75,6 +94,8 @@ public class GameManager : MonoBehaviour
         }
         Instance = this;
         Time.timeScale = 1f;
+        AudioListener.pause = false;
+        isPaused = false;
         lastDamageFrame = -1;
         damageGraceUntil = 0f;
 
@@ -100,6 +121,8 @@ public class GameManager : MonoBehaviour
 
         if (victoryPanel != null)
             victoryPanel.SetActive(false);
+        if (pausePanel != null)
+            pausePanel.SetActive(false);
         if (messageText != null)
             messageText.gameObject.SetActive(false);
 
@@ -110,6 +133,16 @@ public class GameManager : MonoBehaviour
             mainMenuButton.onClick.AddListener(ReturnToMainMenu);
             mainMenuButton.interactable = !string.IsNullOrEmpty(mainMenuSceneName) &&
                                           Application.CanStreamedLevelBeLoaded(mainMenuSceneName);
+        }
+        if (pauseContinueButton != null)
+            pauseContinueButton.onClick.AddListener(ResumeGame);
+        if (pauseRestartButton != null)
+            pauseRestartButton.onClick.AddListener(RestartGame);
+        if (pauseMainMenuButton != null)
+        {
+            pauseMainMenuButton.onClick.AddListener(ReturnToMainMenu);
+            pauseMainMenuButton.interactable = !string.IsNullOrEmpty(mainMenuSceneName) &&
+                                               Application.CanStreamedLevelBeLoaded(mainMenuSceneName);
         }
 
         ApplyChineseFontIfNeeded();
@@ -128,6 +161,16 @@ public class GameManager : MonoBehaviour
     void Update()
     {
         if (GameEnded)
+            return;
+
+        // ESC 打开 / 关闭暂停菜单。timeScale 为 0 时 Update 仍然会执行。
+        if (Input.GetKeyDown(KeyCode.Escape))
+        {
+            TogglePause();
+            return;
+        }
+
+        if (isPaused)
             return;
 
         if (player != null && player.position.y < fallDeathY)
@@ -149,9 +192,17 @@ public class GameManager : MonoBehaviour
         if (GameEnded)
             return;
 
-        crystals += Mathf.Max(0, amount);
+        int add = Mathf.Max(0, amount);
+        if (add == 0)
+            return;
+
+        int before = crystals;
+        crystals = Mathf.Min(requiredCrystals, crystals + add);
         RefreshUI();
-        ShowMessage("获得魔法水晶！ (" + crystals + "/" + requiredCrystals + ")");
+        if (crystals > before)
+            ShowMessage("获得魔法水晶！ (" + crystals + "/" + requiredCrystals + ")");
+        else
+            ShowMessage("魔法水晶已经集满！");
         PlaySfx(crystalClip);
     }
 
@@ -267,6 +318,11 @@ public class GameManager : MonoBehaviour
 
     public void TryOpenChest()
     {
+        TryOpenChest(TreasureEnding.Valley);
+    }
+
+    public void TryOpenChest(TreasureEnding ending)
+    {
         if (GameEnded)
             return;
 
@@ -282,28 +338,15 @@ public class GameManager : MonoBehaviour
             return;
         }
 
-        Win();
+        Win(ending);
     }
 
-    void Win()
+    void Win(TreasureEnding ending)
     {
         gameWon = true;
-
-        if (victoryPanel != null)
-            victoryPanel.SetActive(true);
-        if (resultTitleText != null)
-            resultTitleText.text = "恭喜通关！";
-
-        if (victorySummaryText != null)
-        {
-            victorySummaryText.text = string.Format(
-                "成功找到森林宝藏\n\n金币: {0}\n分数: {1}\n水晶: {2}/{3}\n用时: {4}",
-                coins, Score, crystals, requiredCrystals, FormatTime(Time.time - startTime));
-        }
-
-        if (messageText != null)
-            messageText.gameObject.SetActive(false);
-
+        wonEnding = TreasureEndingInfo.Resolve(ending);
+        StopPauseState();
+        ShowResultPanel(true);
         PlaySfx(victoryClip);
         Time.timeScale = 0f;
     }
@@ -311,23 +354,174 @@ public class GameManager : MonoBehaviour
     void Lose()
     {
         gameLost = true;
+        StopPauseState();
+        ShowResultPanel(false);
+        Time.timeScale = 0f;
+    }
 
+    void ShowResultPanel(bool win)
+    {
         if (victoryPanel != null)
             victoryPanel.SetActive(true);
+        if (messageText != null)
+            messageText.gameObject.SetActive(false);
+
+        if (resultKickerText != null)
+            resultKickerText.text = win ? "T R E A S U R E   F O U N D" : "A D V E N T U R E   F A I L E D";
+
         if (resultTitleText != null)
-            resultTitleText.text = "挑战失败";
+        {
+            resultTitleText.text = win ? "恭喜你，寻宝成功！" : "挑战失败";
+            resultTitleText.color = win
+                ? new Color(1f, 0.85f, 0.40f, 1f)
+                : new Color(1f, 0.46f, 0.36f, 1f);
+        }
+
+        if (resultTrophyImage != null)
+            resultTrophyImage.gameObject.SetActive(win);
+
+        if (resultTreasureText != null)
+        {
+            resultTreasureText.text = win
+                ? "你找到了森林宝藏"
+                : "生命值耗尽，冒险止步于此";
+        }
+
+        if (resultEndingText != null)
+        {
+            resultEndingText.gameObject.SetActive(win);
+            if (win)
+            {
+                resultEndingText.text = string.Format(
+                    "<color=#FFD373>{0}</color>\n获得「{1}」称号",
+                    TreasureEndingInfo.GetTreasureName(wonEnding),
+                    TreasureEndingInfo.GetExplorerTitle(wonEnding));
+            }
+        }
 
         if (victorySummaryText != null)
         {
             victorySummaryText.text = string.Format(
-                "生命值耗尽\n\n金币: {0}\n分数: {1}\n水晶: {2}/{3}\n用时: {4}",
-                coins, Score, crystals, requiredCrystals, FormatTime(Time.time - startTime));
+                "金币: {0}    分数: {1}\n水晶: {2}/{3}    用时: {4}",
+                coins, Score, crystals, requiredCrystals,
+                FormatTime(Time.time - startTime));
         }
 
-        if (messageText != null)
-            messageText.gameObject.SetActive(false);
+        if (resultFooterText != null)
+            resultFooterText.text = win ? "本次冒险完成" : "调整状态，再次出发";
+
+        SetResultButtonLabel(restartButton, win ? "重新游玩" : "重新挑战");
+        ApplyRuntimeResultLayout(win);
+    }
+
+    static void SetResultButtonLabel(Button button, string label)
+    {
+        if (button == null)
+            return;
+
+        Text labelText = button.GetComponentInChildren<Text>(true);
+        if (labelText != null)
+            labelText.text = label;
+    }
+
+    /// <summary>
+    /// 自动生成的通关 / 失败界面共用一张卡片；
+    /// 失败时隐藏奖杯和结局文字，并重新排布剩余内容。
+    /// </summary>
+    void ApplyRuntimeResultLayout(bool win)
+    {
+        if (!runtimeResultLayout)
+            return;
+
+        SetRectPosition(resultKickerText != null ? resultKickerText.rectTransform : null,
+            win ? 370f : 305f);
+        SetRectPosition(resultTitleText != null ? resultTitleText.rectTransform : null,
+            win ? 305f : 230f);
+        SetRectPosition(resultTrophyImage != null ? resultTrophyImage.rectTransform : null,
+            205f);
+        SetRectPosition(resultTreasureText != null ? resultTreasureText.rectTransform : null,
+            win ? 120f : 130f);
+        SetRectPosition(resultEndingText != null ? resultEndingText.rectTransform : null,
+            56f);
+        SetRectPosition(victorySummaryText != null ? victorySummaryText.rectTransform : null,
+            win ? -70f : -5f);
+        SetRectPosition(resultFooterText != null ? resultFooterText.rectTransform : null,
+            win ? -175f : -140f);
+        SetRectY(restartButton != null ? restartButton.GetComponent<RectTransform>() : null,
+            win ? -285f : -255f);
+        SetRectY(mainMenuButton != null ? mainMenuButton.GetComponent<RectTransform>() : null,
+            win ? -285f : -255f);
+    }
+
+    static void SetRectPosition(RectTransform rect, float y)
+    {
+        if (rect != null)
+            rect.anchoredPosition = new Vector2(0f, y);
+    }
+
+    static void SetRectY(RectTransform rect, float y)
+    {
+        if (rect == null)
+            return;
+
+        Vector2 position = rect.anchoredPosition;
+        position.y = y;
+        rect.anchoredPosition = position;
+    }
+
+    // ---------------------------------------------------------------------
+    // 暂停菜单
+    // ---------------------------------------------------------------------
+
+    public void TogglePause()
+    {
+        if (GameEnded)
+            return;
+
+        if (isPaused)
+            ResumeGame();
+        else
+            PauseGame();
+    }
+
+    public void PauseGame()
+    {
+        if (GameEnded || isPaused)
+            return;
+
+        isPaused = true;
+        if (pausePanel != null)
+            pausePanel.SetActive(true);
 
         Time.timeScale = 0f;
+        AudioListener.pause = true;
+
+        if (EventSystem.current != null && pauseContinueButton != null)
+            EventSystem.current.SetSelectedGameObject(pauseContinueButton.gameObject);
+    }
+
+    public void ResumeGame()
+    {
+        if (!isPaused)
+            return;
+
+        isPaused = false;
+        if (pausePanel != null)
+            pausePanel.SetActive(false);
+
+        Time.timeScale = 1f;
+        AudioListener.pause = false;
+
+        if (EventSystem.current != null)
+            EventSystem.current.SetSelectedGameObject(null);
+    }
+
+    void StopPauseState()
+    {
+        isPaused = false;
+        if (pausePanel != null)
+            pausePanel.SetActive(false);
+        AudioListener.pause = false;
     }
 
     public void ShowMessage(string message, float duration = 2.5f)
@@ -388,6 +582,8 @@ public class GameManager : MonoBehaviour
     public void RestartGame()
     {
         Time.timeScale = 1f;
+        AudioListener.pause = false;
+        isPaused = false;
         Scene current = SceneManager.GetActiveScene();
         if (current.buildIndex >= 0)
         {
@@ -406,6 +602,8 @@ public class GameManager : MonoBehaviour
     public void ReturnToMainMenu()
     {
         Time.timeScale = 1f;
+        AudioListener.pause = false;
+        isPaused = false;
 
         if (!string.IsNullOrEmpty(mainMenuSceneName) &&
             Application.CanStreamedLevelBeLoaded(mainMenuSceneName))
@@ -454,6 +652,7 @@ public class GameManager : MonoBehaviour
     void BuildRuntimeUI()
     {
         runtimeFont = UIFontHelper.CreateChineseFont();
+        runtimeRoundedSprite = CreateRoundedSprite();
 
         EnsureEventSystem();
 
@@ -501,10 +700,10 @@ public class GameManager : MonoBehaviour
 
         // 底部：操作提示
         CreateText(canvasObject.transform, "ControlsText",
-            "WASD 移动    SPACE 跳跃    SHIFT 奔跑", 24,
+            "WASD 移动    SPACE 跳跃    SHIFT 奔跑    ESC 暂停", 24,
             TextAnchor.LowerCenter, Color.white,
             new Vector2(0.5f, 0f), new Vector2(0.5f, 0f), new Vector2(0.5f, 0f),
-            new Vector2(0f, 24f), new Vector2(1200f, 50f));
+            new Vector2(0f, 24f), new Vector2(1500f, 50f));
 
         // 顶部中央：提示信息
         messageText = CreateText(canvasObject.transform, "MessageText", "", 32,
@@ -512,42 +711,137 @@ public class GameManager : MonoBehaviour
             new Vector2(0.5f, 1f), new Vector2(0.5f, 1f), new Vector2(0.5f, 1f),
             new Vector2(0f, -180f), new Vector2(1100f, 70f));
 
-        // 胜利 / 失败共用的结果面板（默认隐藏）
+        // 暂停菜单在结果面板之前创建，保证通关界面显示在最上层
+        BuildPauseMenu(canvasObject.transform);
+        BuildResultPanel(canvasObject.transform);
+
+        SetLayerRecursive(canvasObject, 5);
+    }
+
+    void BuildPauseMenu(Transform canvasRoot)
+    {
+        pausePanel = new GameObject("PausePanel", typeof(RectTransform));
+        RectTransform pauseRect = pausePanel.GetComponent<RectTransform>();
+        pauseRect.SetParent(canvasRoot, false);
+        pauseRect.anchorMin = Vector2.zero;
+        pauseRect.anchorMax = Vector2.one;
+        pauseRect.offsetMin = Vector2.zero;
+        pauseRect.offsetMax = Vector2.zero;
+
+        Image overlay = pausePanel.AddComponent<Image>();
+        overlay.color = new Color(0f, 0f, 0f, 0.62f);
+        overlay.raycastTarget = true;
+
+        CreateImage(pausePanel.transform, "PauseCard", runtimeRoundedSprite,
+            new Color(0.040f, 0.090f, 0.066f, 0.97f),
+            new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f),
+            Vector2.zero, new Vector2(620f, 560f), true);
+
+        Transform card = pausePanel.transform.Find("PauseCard");
+
+        CreateText(card, "PauseKicker", "A D V E N T U R E   P A U S E D", 18,
+            TextAnchor.MiddleCenter, new Color(0.95f, 0.80f, 0.45f, 0.82f),
+            new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f),
+            new Vector2(0f, 205f), new Vector2(540f, 30f));
+
+        Text pauseTitle = CreateText(card, "PauseTitle", "游戏暂停", 54,
+            TextAnchor.MiddleCenter, new Color(1f, 0.85f, 0.40f, 1f),
+            new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f),
+            new Vector2(0f, 140f), new Vector2(540f, 80f));
+        pauseTitle.fontStyle = FontStyle.Bold;
+
+        CreateText(card, "PauseSubtitle", "冒险暂时停下脚步", 24,
+            TextAnchor.MiddleCenter, new Color(0.78f, 0.83f, 0.76f, 0.85f),
+            new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f),
+            new Vector2(0f, 88f), new Vector2(540f, 36f));
+
+        pauseContinueButton = CreateButton(card, "PauseContinueButton", "继续游戏",
+            new Vector2(0f, 12f), new Vector2(320f, 78f),
+            new Color(0.20f, 0.52f, 0.30f, 1f));
+
+        pauseRestartButton = CreateButton(card, "PauseRestartButton", "重新开始",
+            new Vector2(0f, -78f), new Vector2(320f, 68f),
+            new Color(0.38f, 0.40f, 0.18f, 1f));
+
+        pauseMainMenuButton = CreateButton(card, "PauseMainMenuButton", "返回主菜单",
+            new Vector2(0f, -160f), new Vector2(320f, 68f),
+            new Color(0.42f, 0.27f, 0.14f, 1f));
+
+        CreateText(card, "PauseHint", "按 ESC 继续游戏", 20,
+            TextAnchor.MiddleCenter, new Color(0.78f, 0.83f, 0.76f, 0.70f),
+            new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f),
+            new Vector2(0f, -235f), new Vector2(540f, 30f));
+
+        pausePanel.SetActive(false);
+    }
+
+    void BuildResultPanel(Transform canvasRoot)
+    {
+        // 通关 / 失败共用的结果面板（默认隐藏）
+        runtimeResultLayout = true;
         victoryPanel = new GameObject("VictoryPanel", typeof(RectTransform));
         RectTransform victoryRect = victoryPanel.GetComponent<RectTransform>();
-        victoryRect.SetParent(canvasObject.transform, false);
+        victoryRect.SetParent(canvasRoot, false);
         victoryRect.anchorMin = Vector2.zero;
         victoryRect.anchorMax = Vector2.one;
         victoryRect.offsetMin = Vector2.zero;
         victoryRect.offsetMax = Vector2.zero;
 
         Image overlay = victoryPanel.AddComponent<Image>();
-        overlay.color = new Color(0f, 0f, 0f, 0.72f);
+        overlay.color = new Color(0f, 0f, 0f, 0.76f);
+        overlay.raycastTarget = true;
 
-        Image card = CreateImage(victoryPanel.transform, "Card", null,
-            new Color(0.07f, 0.1f, 0.08f, 0.94f),
+        Image card = CreateImage(victoryPanel.transform, "Card", runtimeRoundedSprite,
+            new Color(0.040f, 0.085f, 0.065f, 0.97f),
             new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f),
-            Vector2.zero, new Vector2(760f, 560f), true);
+            Vector2.zero, new Vector2(860f, 820f), true);
 
-        resultTitleText = CreateText(card.transform, "ResultTitle", "恭喜通关！", 56,
+        resultKickerText = CreateText(card.transform, "ResultKicker",
+            "T R E A S U R E   F O U N D", 20,
+            TextAnchor.MiddleCenter, new Color(0.95f, 0.80f, 0.45f, 0.82f),
+            new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f),
+            new Vector2(0f, 370f), new Vector2(820f, 30f));
+
+        resultTitleText = CreateText(card.transform, "ResultTitle", "恭喜你，寻宝成功！", 52,
             TextAnchor.MiddleCenter, new Color(1f, 0.85f, 0.4f, 1f),
             new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f),
-            new Vector2(0f, 190f), new Vector2(700f, 90f));
+            new Vector2(0f, 305f), new Vector2(820f, 80f));
+        resultTitleText.fontStyle = FontStyle.Bold;
 
-        victorySummaryText = CreateText(card.transform, "VictorySummary", "", 30,
+        resultTrophyImage = CreateImage(card.transform, "ResultTrophy", CreateTrophySprite(),
+            Color.white,
+            new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f),
+            new Vector2(0f, 200f), new Vector2(112f, 112f), false);
+
+        resultTreasureText = CreateText(card.transform, "ResultTreasure", "你找到了森林宝藏", 32,
+            TextAnchor.MiddleCenter, new Color(0.94f, 0.93f, 0.82f, 1f),
+            new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f),
+            new Vector2(0f, 122f), new Vector2(760f, 44f));
+
+        resultEndingText = CreateText(card.transform, "ResultEnding", "", 28,
+            TextAnchor.MiddleCenter, new Color(0.94f, 0.93f, 0.82f, 1f),
+            new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f),
+            new Vector2(0f, 58f), new Vector2(760f, 84f));
+
+        victorySummaryText = CreateText(card.transform, "VictorySummary", "", 26,
             TextAnchor.MiddleCenter, Color.white,
             new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f),
-            new Vector2(0f, 10f), new Vector2(700f, 250f));
+            new Vector2(0f, -70f), new Vector2(760f, 90f));
 
-        restartButton = CreateButton(card.transform, "RestartButton", "重新开始",
-            new Vector2(-180f, -210f), new Vector2(300f, 74f),
+        resultFooterText = CreateText(card.transform, "ResultFooter", "本次冒险完成", 26,
+            TextAnchor.MiddleCenter, new Color(1f, 0.85f, 0.40f, 0.92f),
+            new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f), new Vector2(0.5f, 0.5f),
+            new Vector2(0f, -175f), new Vector2(760f, 40f));
+
+        restartButton = CreateButton(card.transform, "RestartButton", "重新游玩",
+            new Vector2(-190f, -285f), new Vector2(320f, 72f),
             new Color(0.2f, 0.55f, 0.3f, 1f));
 
         mainMenuButton = CreateButton(card.transform, "MainMenuButton", "返回主菜单",
-            new Vector2(180f, -210f), new Vector2(300f, 74f),
+            new Vector2(190f, -285f), new Vector2(320f, 72f),
             new Color(0.55f, 0.36f, 0.2f, 1f));
 
-        SetLayerRecursive(canvasObject, 5);
+        victoryPanel.SetActive(false);
     }
 
     void EnsureEventSystem()
@@ -624,6 +918,8 @@ public class GameManager : MonoBehaviour
         Image image = go.AddComponent<Image>();
         image.sprite = sprite;
         image.color = color;
+        if (sprite != null && sprite == runtimeRoundedSprite)
+            image.type = Image.Type.Sliced;
         image.raycastTarget = raycastTarget;
 
         return image;
@@ -647,18 +943,118 @@ public class GameManager : MonoBehaviour
         rect.sizeDelta = sizeDelta;
 
         Image image = go.AddComponent<Image>();
+        image.sprite = runtimeRoundedSprite;
+        if (runtimeRoundedSprite != null)
+            image.type = Image.Type.Sliced;
         image.color = backgroundColor;
 
         Button button = go.AddComponent<Button>();
         button.targetGraphic = image;
 
+        ColorBlock colors = button.colors;
+        colors.normalColor = Color.white;
+        colors.highlightedColor = new Color(1f, 0.94f, 0.78f, 1f);
+        colors.pressedColor = new Color(0.78f, 0.78f, 0.78f, 1f);
+        colors.selectedColor = new Color(1f, 0.94f, 0.78f, 1f);
+        colors.disabledColor = new Color(0.55f, 0.55f, 0.55f, 0.55f);
+        colors.colorMultiplier = 1f;
+        colors.fadeDuration = 0.1f;
+        button.colors = colors;
+
         Text buttonText = CreateText(go.transform, "Label", label, 28,
             TextAnchor.MiddleCenter, Color.white,
             Vector2.zero, Vector2.one, new Vector2(0.5f, 0.5f),
             Vector2.zero, Vector2.zero);
+        buttonText.fontStyle = FontStyle.Bold;
         buttonText.raycastTarget = false;
 
         return button;
+    }
+
+    Sprite CreateRoundedSprite()
+    {
+        const int size = 64;
+        const float radius = 18f;
+        Texture2D texture = new Texture2D(size, size, TextureFormat.RGBA32, false);
+        texture.wrapMode = TextureWrapMode.Clamp;
+        texture.filterMode = FilterMode.Bilinear;
+
+        float half = size * 0.5f;
+        for (int y = 0; y < size; y++)
+        {
+            for (int x = 0; x < size; x++)
+            {
+                float px = x + 0.5f;
+                float py = y + 0.5f;
+                float qx = Mathf.Abs(px - half) - (half - radius - 1f);
+                float qy = Mathf.Abs(py - half) - (half - radius - 1f);
+                float outside = Mathf.Sqrt(Mathf.Max(qx, 0f) * Mathf.Max(qx, 0f) +
+                                           Mathf.Max(qy, 0f) * Mathf.Max(qy, 0f));
+                float distance = outside + Mathf.Min(Mathf.Max(qx, qy), 0f) - radius;
+                float alpha = Mathf.Clamp01(0.5f - distance);
+                texture.SetPixel(x, y, new Color(1f, 1f, 1f, alpha));
+            }
+        }
+
+        texture.Apply();
+        return Sprite.Create(texture, new Rect(0f, 0f, size, size),
+            new Vector2(0.5f, 0.5f), 100f, 0, SpriteMeshType.FullRect,
+            new Vector4(20f, 20f, 20f, 20f));
+    }
+
+    Sprite CreateTrophySprite()
+    {
+        const int size = 256;
+        Texture2D texture = new Texture2D(size, size, TextureFormat.RGBA32, false);
+        texture.wrapMode = TextureWrapMode.Clamp;
+        texture.filterMode = FilterMode.Bilinear;
+
+        for (int y = 0; y < size; y++)
+        {
+            float v = (y + 0.5f) / size;
+            for (int x = 0; x < size; x++)
+            {
+                float u = (x + 0.5f) / size;
+
+                // 两个杯柄
+                float leftHandle = Mathf.Sqrt(
+                    (u - 0.235f) * (u - 0.235f) + (v - 0.68f) * (v - 0.68f));
+                float rightHandle = Mathf.Sqrt(
+                    (u - 0.765f) * (u - 0.765f) + (v - 0.68f) * (v - 0.68f));
+                bool handle = Mathf.Abs(leftHandle - 0.115f) < 0.024f ||
+                              Mathf.Abs(rightHandle - 0.115f) < 0.024f;
+
+                // 杯口与杯身
+                bool cupRim = u > 0.30f && u < 0.70f && v > 0.70f && v < 0.80f;
+                float cupDistance =
+                    ((u - 0.5f) * (u - 0.5f)) / (0.20f * 0.20f) +
+                    ((v - 0.68f) * (v - 0.68f)) / (0.17f * 0.17f);
+                bool cupBody = cupDistance < 1f;
+
+                bool stem = Mathf.Abs(u - 0.5f) < 0.032f && v > 0.30f && v < 0.53f;
+                bool neck = u > 0.33f && u < 0.67f && v > 0.17f && v < 0.26f;
+                bool basePlate = u > 0.26f && u < 0.74f && v > 0.09f && v < 0.17f;
+
+                if (!(handle || cupRim || cupBody || stem || neck || basePlate))
+                {
+                    texture.SetPixel(x, y, new Color(1f, 1f, 1f, 0f));
+                    continue;
+                }
+
+                float shade = Mathf.Clamp01((v - 0.08f) / 0.74f);
+                Color gold = Color.Lerp(
+                    new Color(0.74f, 0.46f, 0.10f, 1f),
+                    new Color(1f, 0.88f, 0.46f, 1f),
+                    shade);
+                float highlight = Mathf.Clamp01(1f - Mathf.Abs(u - 0.39f) / 0.22f) * 0.22f;
+                gold = Color.Lerp(gold, Color.white, highlight);
+                texture.SetPixel(x, y, gold);
+            }
+        }
+
+        texture.Apply();
+        return Sprite.Create(texture, new Rect(0f, 0f, size, size),
+            new Vector2(0.5f, 0.5f), 100f);
     }
 
     Sprite CreateHeartSprite()
